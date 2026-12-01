@@ -47,7 +47,24 @@ th,td{padding:5px 4px;border-bottom:1px solid var(--line);text-align:right;white
 th:first-child,td:first-child{text-align:left}
 th{font-size:10.5px;color:var(--muted);font-weight:600;text-transform:uppercase}
 .need{color:var(--out);font-weight:700}.excess{color:var(--in);font-weight:700}
-.msg{font-size:12px;padding:7px 9px;border-radius:8px;background:var(--accent-bg)}
+.msg{font-size:12px;padding:7px 9px;border-radius:8px;background:var(--accent-bg);position:sticky;top:0;z-index:5}
+.btn{transition:background .12s,transform .06s}
+.btn:hover:not(:disabled){background:var(--accent-bg)}
+.btn.ok:hover:not(:disabled){background:var(--in-bg)}.btn.post:hover:not(:disabled){background:var(--warn-bg)}
+.btn:active:not(:disabled){transform:scale(.96)}
+.btn.working{background:var(--accent);border-color:var(--accent);color:#fff;opacity:1!important}
+.task{transition:opacity .2s}
+.task.saving{opacity:.55;outline:2px solid var(--accent);outline-offset:-2px}
+.task.done{background:var(--in-bg);border:1px solid var(--in)}
+.task.done.moved{background:var(--warn-bg);border-color:var(--warn)}
+.task.done .tt{text-decoration:line-through;text-decoration-thickness:1px}
+.badge{font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:var(--in);color:#fff}
+.task.moved .badge{background:var(--warn)}
+@keyframes flash{0%{box-shadow:0 0 0 3px var(--in)}100%{box-shadow:0 0 0 0 transparent}}
+.task.flash{animation:flash 1.2s ease-out}
+#toast{position:fixed;left:10px;right:10px;bottom:10px;z-index:20;background:#12784a;color:#fff;border-radius:10px;padding:10px 12px;display:flex;gap:8px;align-items:center;justify-content:space-between;box-shadow:0 6px 18px rgba(0,0,0,.25);font-weight:600}
+#toast.err{background:#b4361f}
+#toast button{font:700 12px inherit;font-family:inherit;background:#fff;color:#14181f;border:0;border-radius:7px;padding:5px 10px;cursor:pointer}
 .msg.err{background:var(--out-bg);color:var(--out)}
 .log{display:grid;gap:4px}.logi{display:flex;justify-content:space-between;gap:6px;align-items:center;font-size:11.5px;border:1px dashed var(--line);border-radius:8px;padding:5px 7px}
 .hint{color:var(--muted);font-size:11px;margin:0}
@@ -102,6 +119,7 @@ th{font-size:10.5px;color:var(--muted);font-weight:600;text-transform:uppercase}
     </form>
   </section>
 </div>
+<div id="toast" hidden role="status" aria-live="polite"><span id="toast-t"></span><button id="toast-u" type="button">Undo</button></div>
 
 <script>
 "use strict";
@@ -202,7 +220,7 @@ function readOpBal(V){
 
 /* ---------- write workbook (keeps old content for undo) ---------- */
 const same=(a,b)=>(typeof a==="number"||typeof b==="number")?Math.abs(Number(a)-Number(b))<0.005:String(a??"")===String(b??"");
-async function write(label,writes,t){
+async function write(label,writes,t,what,moved){
   if(busy)return; setBusy(true);
   try{
     await Excel.run(async ctx=>{
@@ -222,9 +240,10 @@ async function write(label,writes,t){
       for(const s of relock)prots[s].protect({allowFormatCells:true,allowFormatColumns:true,allowFormatRows:true,allowSort:true,allowAutoFilter:true});
       await ctx.sync();
     });
-    LOG.push({label,at:new Date().toISOString(),writes:writes.map(({sheet,addr,old,value})=>({sheet,addr,old,value}))});saveLog();
-    show("Done: "+label);
-  }catch(e){show("Not written – "+e.message,true);setBusy(false);await load();show("Not written – "+e.message,true);return}
+    LOG.push({label,at:new Date().toISOString(),writes:writes.map(({sheet,addr,old,value})=>({sheet,addr,old,value})),
+      ghost:t&&what?{id:t.id,title:t.title,sub:t.sub,sheet:t.sheet,row:t.row,bank:t.bank,day:t.day,group:t.group,amount:t.amount,dir:t.dir,what,moved:!!moved}:null});saveLog();
+    show("Done: "+label);toast(what&&t?`${what.includes("✓")?"":"✓ "}${what} – ${t.title}`:"✓ "+label,LOG.length-1);
+  }catch(e){show("Not written – "+e.message,true);setBusy(false);await load();show("Not written – "+e.message,true);toast("Not written – "+e.message,null,true);return}
   setBusy(false); await load();
 }
 async function undo(i){
@@ -242,7 +261,7 @@ async function undo(i){
       relock.forEach(s=>prot[s].protect({allowFormatCells:true,allowFormatColumns:true,allowFormatRows:true,allowSort:true,allowAutoFilter:true}));
       await ctx.sync();
     });
-    LOG.splice(i,1);saveLog();show("Undone: "+e.label);
+    LOG.splice(i,1);saveLog();show("Undone: "+e.label);toast("↶ Undone: "+(e.ghost?e.ghost.what:e.label),null);
   }catch(err){show("Undo failed – "+err.message,true);setBusy(false);return}
   setBusy(false);await load();
 }
@@ -257,7 +276,7 @@ function act(t,a){
   if(TICK.has(t.group)&&a!=="post")W.push({sheet:t.sheet,addr:A(t,t.tickCol),value:true});
   if(!W.length){show("Nothing to change – the date is already "+dl(newDay));return}
   const what=a==="post"?`moved to ${dl(newDay)}`:`${t.btn} ${a==="yday"?"yesterday":"today"}${TICK.has(t.group)?" ✓":""}`;
-  write(`${t.title} (${t.sub||t.sheet+" row "+t.row}) – ${what}`,W,t);
+  write(`${t.title} (${t.sub||t.sheet+" row "+t.row}) – ${what}`,W,t,what,a==="post");
 }
 function trBack(t,n,amount){
   write(`${t.title} – TR money back after ${n} day(s): ${fmt(amount)}`,[{sheet:DL.sheet,addr:A(t,"P"),value:toSerial(addDays(t.day,n))},{sheet:DL.sheet,addr:A(t,"Q"),value:amount}],t);
@@ -272,6 +291,7 @@ function actual(t,v){
 const amtOf=t=>t.amount;
 function stats(days){const it=TASKS.filter(t=>days.includes(t.day));const i=it.filter(t=>t.dir==="in").reduce((a,t)=>a+amtOf(t),0),o=it.filter(t=>t.dir==="out").reduce((a,t)=>a+amtOf(t),0);return{n:it.length,i,o}}
 function render(){
+  const keepY=window.scrollY;
   document.getElementById("sub").textContent=`Today ${dl(TODAY)} · balances dated ${OPBAL&&OPBAL.date?dl(OPBAL.date):"?"}${OPBAL&&OPBAL.date!==TODAY?" – update Morning balances":""}`;
   const cards=document.getElementById("cards");cards.innerHTML="";
   for(const p of PERIODS){const s=stats(p.days);const b=document.createElement("button");b.className="card";b.setAttribute("aria-pressed",p.key===sel);
@@ -281,11 +301,15 @@ function render(){
     b.onclick=()=>{sel=p.key;render()};cards.appendChild(b)}
   const p=PERIODS.find(x=>x.key===sel),list=document.getElementById("list");list.innerHTML="";
   const items=TASKS.filter(t=>p.days.includes(t.day));
-  if(!items.length)list.innerHTML='<p class="hint">Nothing open in this period.</p>';
-  for(const day of p.days){const di=items.filter(t=>t.day===day);if(!di.length)continue;
+  const today0=TODAY;const ghosts=LOG.map((e,i)=>e.ghost&&e.at&&e.at.slice(0,10)>=addDays(today0,-1)?{...e.ghost,logIdx:i,isGhost:true}:null)
+    .filter(g=>g&&p.days.includes(g.day));
+  if(!items.length&&!ghosts.length)list.innerHTML='<p class="hint">Nothing open in this period.</p>';
+  for(const day of p.days){const di=items.filter(t=>t.day===day).filter(t=>!ghosts.some(g=>g.id===t.id&&g.day===day&&!g.moved));
+    const dg=ghosts.filter(g=>g.day===day);if(!di.length&&!dg.length)continue;
     const sec=document.createElement("section");sec.className="day";sec.innerHTML=`<h3>${dl(day)}${day===TODAY?" · today":""}</h3>`;
-    for(const g of ORDER){const gi=di.filter(t=>t.group===g);if(!gi.length)continue;
+    for(const g of ORDER){const gi=di.filter(t=>t.group===g),gg=dg.filter(x=>x.group===g);if(!gi.length&&!gg.length)continue;
       const h=document.createElement("div");h.className="grp";h.textContent=g;sec.appendChild(h);
+      for(const x of gg)sec.appendChild(ghostEl(x));
       for(const t of gi)sec.appendChild(taskEl(t))}
     list.appendChild(sec)}
   const log=document.getElementById("log");log.innerHTML=LOG.length?"":'<p class="hint">Nothing yet.</p>';
@@ -294,13 +318,23 @@ function render(){
   const ub=document.getElementById("undobar");ub.hidden=!LOG.length;
   if(LOG.length)document.getElementById("undo-what").textContent=LOG[LOG.length-1].label;
   renderBank();renderBalForm();
+  window.scrollTo(0,keepY);
+}
+function ghostEl(g){
+  const el=document.createElement("div");el.className="task done"+(g.moved?" moved":"")+(g.logIdx===LAST_FLASH?" flash":"");
+  el.innerHTML=`<div><div class="tt"></div><div class="ts"></div></div><div class="amt ${g.dir}">${g.dir==="in"?"+":g.dir==="out"?"−":""}${fmt(g.amount)}</div><div class="acts"><span class="badge"></span></div>`;
+  el.querySelector(".tt").textContent=g.title;el.querySelector(".ts").textContent=[g.sub,`${g.sheet} row ${g.row}`,g.bank].filter(Boolean).join(" · ");
+  el.querySelector(".badge").textContent=(g.moved?"":"✓ ")+g.what.charAt(0).toUpperCase()+g.what.slice(1);
+  const b=document.createElement("button");b.className="btn";b.textContent="↶ Undo";b.disabled=busy;b.onclick=()=>undo(g.logIdx);el.querySelector(".acts").appendChild(b);
+  return el;
 }
 function taskEl(t){
-  const el=document.createElement("div");el.className="task";const tick=TICK.has(t.group);
+  const el=document.createElement("div");el.className="task";el.dataset.id=t.id;const tick=TICK.has(t.group);
   el.innerHTML=`<div><div class="tt"></div><div class="ts"></div></div><div class="amt ${t.dir}">${t.dir==="in"?"+":t.dir==="out"?"−":""}${fmt(t.amount)}</div><div class="acts"></div>`;
   el.querySelector(".tt").textContent=t.title;el.querySelector(".ts").textContent=[t.sub,`${t.sheet} row ${t.row}`,t.bank].filter(Boolean).join(" · ");
   const acts=el.querySelector(".acts");
-  const btn=(txt,cls,fn)=>{const b=document.createElement("button");b.className="btn "+cls;b.textContent=txt;b.disabled=busy;b.onclick=fn;acts.appendChild(b)};
+  const btn=(txt,cls,fn)=>{const b=document.createElement("button");b.className="btn "+cls;b.textContent=txt;b.disabled=busy;
+    b.onclick=()=>{el.classList.add("saving");fn();if(busy){b.classList.add("working");b.textContent="Saving…"}};acts.appendChild(b)};
   if(t.day<TODAY){const s=document.createElement("span");s.className="late";s.textContent=tick?"Not ticked":"Date passed";acts.appendChild(s)}
   if(t.day>TODAY)btn(`${t.btn} today${tick?" ✓":""}`,"ok",()=>act(t,"today"));
   else{btn(`${t.btn} today${tick?" ✓":""}`,"ok",()=>act(t,"today"));btn(`${t.btn} yesterday${tick?" ✓":""}`,"ok",()=>act(t,"yday"));btn("Postpone to tomorrow","post",()=>act(t,"post"))}
@@ -372,6 +406,10 @@ document.getElementById("nd").onsubmit=async e=>{e.preventDefault();if(busy)retu
   document.getElementById("nd").reset();document.getElementById("nd").hidden=true};
 
 /* ---------- ui plumbing ---------- */
+let LAST_FLASH=null,toastTimer=null;
+function toast(text,logIdx,err){const t=document.getElementById("toast");document.getElementById("toast-t").textContent=text;t.className=err?"err":"";
+  const u=document.getElementById("toast-u");u.hidden=logIdx==null;u.onclick=()=>{t.hidden=true;undo(logIdx)};
+  LAST_FLASH=logIdx;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true},err?9000:6000)}
 function show(s,err){const m=document.getElementById("msg");m.hidden=false;m.textContent=s;m.className="msg"+(err?" err":"")}
 function setBusy(b){busy=b;document.querySelectorAll(".btn").forEach(x=>x.disabled=b)}
 function setView(v){view=v;for(const k of ["tasks","bank","bal"]){document.getElementById("v-"+k).hidden=k!==v;document.getElementById("t-"+k).setAttribute("aria-selected",k===v)}}
