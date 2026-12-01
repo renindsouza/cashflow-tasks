@@ -63,6 +63,7 @@ th{font-size:10.5px;color:var(--muted);font-weight:600;text-transform:uppercase}
     <button class="tab" role="tab" id="t-bal" aria-selected="false">Morning balances</button>
     <button class="tab" id="refresh" title="Read the workbook again">↻ Refresh</button>
   </div>
+  <div class="row" id="undobar" hidden><button class="btn post" id="undo-last" type="button">↶ Undo last change</button><span class="hint" id="undo-what"></span></div>
   <div id="msg" class="msg" hidden></div>
 
   <section id="v-tasks" style="display:grid;gap:10px">
@@ -290,6 +291,8 @@ function render(){
   const log=document.getElementById("log");log.innerHTML=LOG.length?"":'<p class="hint">Nothing yet.</p>';
   LOG.map((e,i)=>[e,i]).reverse().forEach(([e,i])=>{const d=document.createElement("div");d.className="logi";const s=document.createElement("span");s.textContent=e.label;
     const b=document.createElement("button");b.className="btn";b.textContent="Undo";b.onclick=()=>undo(i);d.append(s,b);log.appendChild(d)});
+  const ub=document.getElementById("undobar");ub.hidden=!LOG.length;
+  if(LOG.length)document.getElementById("undo-what").textContent=LOG[LOG.length-1].label;
   renderBank();renderBalForm();
 }
 function taskEl(t){
@@ -375,6 +378,7 @@ function setView(v){view=v;for(const k of ["tasks","bank","bal"]){document.getEl
 document.getElementById("t-tasks").onclick=()=>setView("tasks");
 document.getElementById("t-bank").onclick=()=>setView("bank");
 document.getElementById("t-bal").onclick=()=>setView("bal");
+document.getElementById("undo-last").onclick=()=>{if(LOG.length)undo(LOG.length-1)};
 document.getElementById("refresh").onclick=()=>{TODAY=localToday();buildPeriods();load()};
 document.getElementById("bd-0").onclick=()=>{bankDay=0;document.getElementById("bd-0").setAttribute("aria-selected",true);document.getElementById("bd-1").setAttribute("aria-selected",false);renderBank()};
 document.getElementById("bd-1").onclick=()=>{bankDay=1;document.getElementById("bd-1").setAttribute("aria-selected",true);document.getElementById("bd-0").setAttribute("aria-selected",false);renderBank()};
